@@ -75,6 +75,34 @@ dispatch. A reclaimed token fences the old worker before that boundary.
 After dispatch, lease expiry cannot prove the worker stopped or undo an effect.
 I preserve valid late receipts rather than discard them because a lease expired.
 
+### Reviewing a revised proposal
+
+If Alice declines a credit of five and the model proposes three, I want Bob
+to see why she declined. The second call still needs its own decision.
+
+I save an optional `reason` (1–500 characters) with `Inbox.decide(..., approve=False)`.
+An exact retry includes the same note. Changing or dropping it conflicts.
+I keep the note in SQLite, out of the model's `ToolDenied` message and the public
+scenario reports.
+
+For a pending request, `inbox.prior_refusals(request_id, principal="bob", policy=policy)`
+checks Bob's access and returns earlier bindings, reviewers and notes. I match
+the conversation, requester, tool, target and policy version. Only refusals
+recorded before the new proposal appear. I stop all old writers before upgrading
+the database. Mixing versions can give the wrong order. Old refusals have no
+note and requests that were already open have no recorded start point.
+
+I recorded a fictional example for the viewer. Open `#revised-credit` in the
+local lab to compare the argument hashes and follow the link to the refusal.
+The example explicitly registers the second SDK pause with `Inbox.add`.
+I kept `resume()` limited to one call. To repeat the run in a fresh database:
+
+```sh
+python scripts/review_revision.py
+```
+
+![I compare the declined call with the revised credit before approving it](docs/revised-credit.png)
+
 ### Manual outcome resolution
 
 I have not implemented manual outcome resolution after dispatch or a UI for

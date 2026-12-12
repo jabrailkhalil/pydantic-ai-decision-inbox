@@ -1,0 +1,23 @@
+{
+  "prior": {
+    "account": "demo-account",
+    "request_id": "request-1",
+    "tool_call_id": "credit-1",
+    "reviewer": "alice",
+    "amount": 5,
+    "args_sha256": "baf356d47107f5a3537b71e3ecfe9aebe9c5ee38e166a3b68835906c2d72499a",
+    "note": "Receipt 8432 only supports a credit of three"
+  },
+  "pending": {
+    "account": "demo-account",
+    "request_id": "request-2",
+    "tool_call_id": "credit-2",
+    "reviewer": null,
+    "amount": 3,
+    "args_sha256": "0026a1450e29ac12e1e9305ebdb192a16141c6a1b301a3fbbd30af06057fc097",
+    "note": null
+  },
+  "effects_pending": 0,
+  "effects_after_approval": 1,
+  "approved_by": "bob"
+}

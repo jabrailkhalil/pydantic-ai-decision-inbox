@@ -1,5 +1,51 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { createHash } from "node:crypto";
+
+test("a revised credit shows its own pending state and earlier refusal", async ({
+  page,
+}, info) => {
+  await page.goto("./#revised-credit");
+  await expect(page.locator("#scenario")).toBeEnabled();
+  const sample = page.locator("#revised-credit");
+  const prior = sample.locator("#request-1");
+  const pending = sample.locator("#request-2");
+  const hash = (amount: number) =>
+    createHash("sha256")
+      .update(JSON.stringify({ account: "demo-account", amount }))
+      .digest("hex");
+  await expect(prior).toContainText("Declined by alice");
+  await expect(prior).toContainText("Receipt 8432");
+  await expect(prior.locator("code")).toHaveText(hash(5));
+  await expect(pending.locator("code")).toHaveText(hash(3));
+  await expect(pending).toContainText("Pending · 0 credits issued");
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await pending.getByRole("link").click();
+  await expect(page).toHaveURL(/#request-1$/);
+  await expect(prior).toBeFocused();
+  const summary = sample.locator("summary");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(sample.locator("details p")).toHaveText(
+    "bob approved request-2. The ledger recorded 1 credit of 3. request-1 stayed declined.",
+  );
+  await expect(prior).toContainText("Declined by alice");
+  for (const width of [1120, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await sample.screenshot({ path: info.outputPath(`revision-${width}.png`) });
+  }
+  expect(requests).toEqual([]);
+  expect(
+    (await new AxeBuilder({ page }).include("#revised-credit").analyze())
+      .violations,
+  ).toEqual([]);
+});
 
 test("uncertain external result stays separate from the observer count", async ({
   page,

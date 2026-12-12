@@ -1,4 +1,7 @@
 import hashlib
+import json
+import runpy
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -23,6 +26,7 @@ from pydantic_ai_decision_inbox.models import (
     ReconciliationUnavailable,
     UnknownOutcome,
 )
+from pydantic_ai_decision_inbox.revision import run_revision
 
 
 def test_sdk_pause_and_guarded_resume_are_separate_runs(fixture: Fixture) -> None:
@@ -60,6 +64,57 @@ def test_denial_resumes_without_a_tool_effect(fixture: Fixture) -> None:
     assert result.decision == "denied" and result.execution == "none"
     assert result.receipt is None and result.output is not None
     assert fixture.executor.effect_count() == 0
+
+
+def test_revised_credit_needs_its_own_approval() -> None:
+    report = run_revision()
+    assert report.model_dump() == {
+        "prior": {
+            "account": "demo-account",
+            "request_id": "request-1",
+            "tool_call_id": "credit-1",
+            "reviewer": "alice",
+            "amount": 5,
+            "args_sha256": hashlib.sha256(
+                b'{"account":"demo-account","amount":5}'
+            ).hexdigest(),
+            "note": "Receipt 8432 only supports a credit of three",
+        },
+        "pending": {
+            "account": "demo-account",
+            "request_id": "request-2",
+            "tool_call_id": "credit-2",
+            "reviewer": None,
+            "amount": 3,
+            "args_sha256": hashlib.sha256(
+                b'{"account":"demo-account","amount":3}'
+            ).hexdigest(),
+            "note": None,
+        },
+        "effects_pending": 0,
+        "effects_after_approval": 1,
+        "approved_by": "bob",
+    }
+
+
+def test_revision_script_emits_one_deterministic_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts" / "review_revision.py"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    expected = run_revision().model_dump_json()
+    recording = script.parents[1] / "src" / "revision.json"
+    assert json.loads(recording.read_text(encoding="utf-8")) == json.loads(expected)
+    runpy.run_path(str(script), run_name="__main__")
+    assert capsys.readouterr().out == expected + "\n"
+    assert not list(tmp_path.iterdir())
+
+    monkeypatch.setattr(sys, "argv", [str(script), "user.sqlite"])
+    with pytest.raises(SystemExit, match="usage"):
+        runpy.run_path(str(script), run_name="__main__")
+    assert not capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
 
 
 def test_pending_request_cannot_execute(fixture: Fixture) -> None:

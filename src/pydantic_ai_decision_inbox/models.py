@@ -78,6 +78,14 @@ class Request(Frozen):
     resume_run_id: str | None
 
 
+class PriorRefusal(Frozen):
+    """Reviewer-only context, deliberately separate from the SDK history."""
+
+    binding: Binding
+    reviewer: str
+    reason: str | None
+
+
 class InboxError(Exception):
     """A rejected operation; no permission to repeat an external effect."""
 

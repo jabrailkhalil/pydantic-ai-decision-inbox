@@ -15,6 +15,7 @@ from .models import (
     Conflict,
     CreditArgs,
     Policy,
+    PriorRefusal,
     Receipt,
     Request,
     UnknownOutcome,
@@ -38,6 +39,11 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE TABLE IF NOT EXISTS decision_keys (
  key TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id),
  principal TEXT NOT NULL, decision TEXT NOT NULL, digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_events (
+ seq INTEGER PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id),
+ event TEXT NOT NULL CHECK(event IN ('opened','denied')), reason TEXT,
+ UNIQUE(request_id,event)
 );
 """
 
@@ -106,6 +112,47 @@ class Inbox:
         with self.connection() as db:
             return self._read(db, request_id)
 
+    def prior_refusals(
+        self, request_id: str, *, principal: str, policy: Policy
+    ) -> list[PriorRefusal]:
+        """Return refusals already recorded when this pending proposal arrived."""
+        with self.connection() as db:
+            db.execute("BEGIN")
+            request = self._read(db, request_id)
+            current = request.binding
+            policy.authorize(principal, current)
+            policy.check_call(current, self.clock())
+            if request.decision != "pending":
+                raise Conflict("Only pending requests can be reviewed")
+            # Sequence numbers distinguish concurrent proposals even at the
+            # same clock tick. Pre-upgrade refusals have no recorded reason.
+            rows = db.execute(
+                "SELECT r.binding,r.reviewer,d.reason FROM requests r "
+                "JOIN review_events opened ON opened.request_id=? "
+                "AND opened.event='opened' "
+                "LEFT JOIN review_events d ON d.request_id=r.id AND d.event='denied' "
+                "WHERE r.conversation_id=? AND r.decision='denied' "
+                "AND (d.seq IS NULL OR d.seq < opened.seq) ORDER BY d.seq DESC,r.id",
+                (request_id, current.conversation_id),
+            )
+            result = []
+            for row in rows:
+                prior = Binding.model_validate_json(row["binding"])
+                if (
+                    prior.requester == current.requester
+                    and prior.tool_name == current.tool_name
+                    and prior.target == current.target
+                    and prior.policy_version == current.policy_version
+                ):
+                    result.append(
+                        PriorRefusal(
+                            binding=prior,
+                            reviewer=row["reviewer"],
+                            reason=row["reason"],
+                        )
+                    )
+            return result
+
     def add(self, binding: Binding, history_json: str, pause_run_id: str) -> Request:
         if binding.target != binding.args.account:
             raise BindingMismatch("Target and arguments must agree")
@@ -126,6 +173,10 @@ class Inbox:
                         pause_run_id,
                     ),
                 )
+                db.execute(
+                    "INSERT INTO review_events(request_id,event) VALUES(?,'opened')",
+                    (binding.request_id,),
+                )
                 return self._read(db, binding.request_id)
         except sqlite3.IntegrityError as exc:
             raise Conflict("Request or pending tool call already exists") from exc
@@ -139,9 +190,19 @@ class Inbox:
         expected_digest: str,
         approve: bool,
         policy: Policy,
+        reason: str | None = None,
     ) -> Request:
         if not key or len(key) > 200 or type(approve) is not bool:
             raise ValueError("A bounded decision key and explicit boolean are required")
+        if reason is not None and (
+            approve
+            or not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 500
+        ):
+            raise ValueError(
+                "Only refusals accept a nonblank reason (max 500 characters)"
+            )
         choice = "approved" if approve else "denied"
         with self.transaction() as db:
             request = self._read(db, request_id)
@@ -149,7 +210,9 @@ class Inbox:
             if request.binding.digest() != expected_digest:
                 raise BindingMismatch("The reviewed envelope has changed")
             prior = db.execute(
-                "SELECT * FROM decision_keys WHERE key=?", (key,)
+                "SELECT k.*,d.reason FROM decision_keys k LEFT JOIN review_events d "
+                "ON d.request_id=k.request_id AND d.event='denied' WHERE k.key=?",
+                (key,),
             ).fetchone()
             if prior:
                 if (
@@ -157,7 +220,8 @@ class Inbox:
                     prior["principal"],
                     prior["decision"],
                     prior["digest"],
-                ) != (request_id, principal, choice, expected_digest):
+                    prior["reason"],
+                ) != (request_id, principal, choice, expected_digest, reason):
                     raise Conflict(
                         "Decision key is already bound to a different operation"
                     )
@@ -175,6 +239,12 @@ class Inbox:
                 "UPDATE requests SET decision=?,reviewer=?,execution=? WHERE id=?",
                 (choice, principal, "queued" if approve else "none", request_id),
             )
+            if not approve:
+                db.execute(
+                    "INSERT INTO review_events(request_id,event,reason) "
+                    "VALUES(?,'denied',?)",
+                    (request_id, reason),
+                )
             return self._read(db, request_id)
 
     @staticmethod

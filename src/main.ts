@@ -1,5 +1,6 @@
 import "./style.css";
 import { parseBundle, parseReport, type Report } from "./report";
+import revision from "./revision.json";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const select = document.querySelector<HTMLSelectElement>("#scenario")!;
@@ -22,6 +23,42 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (text !== undefined) node.textContent = text;
   return node;
 }
+function showRevision(): void {
+  const section = document.querySelector<HTMLElement>("#revised-credit")!;
+  const { prior, pending } = revision;
+  for (const call of [prior, pending]) {
+    const card = el("article");
+    card.id = call.request_id;
+    card.tabIndex = -1;
+    const title = el("h3", `Credit ${call.amount} to ${call.account}`);
+    const digest = el("code", call.args_sha256);
+    card.append(
+      el("small", `${call.request_id} · ${call.tool_call_id}`),
+      title,
+    );
+    if (call === prior) {
+      card.append(
+        el("strong", `Declined by ${prior.reviewer}`),
+        el("p", prior.note),
+      );
+    } else {
+      const link = el("a", `Review ${prior.request_id}`);
+      link.href = `#${prior.request_id}`;
+      card.append(
+        el("strong", `Pending · ${revision.effects_pending} credits issued`),
+        el("p", "Changed arguments require a new decision."),
+        link,
+      );
+    }
+    card.append(el("small", "Arguments · SHA-256"), digest);
+    section.querySelector(".proposals")!.append(card);
+  }
+  section.querySelector("details p")!.textContent =
+    `${revision.approved_by} approved ${pending.request_id}. ` +
+    `The ledger recorded ${revision.effects_after_approval} credit of ${pending.amount}. ` +
+    `${prior.request_id} stayed declined.`;
+}
+showRevision();
 function choose(): void {
   current = reports.find((r) => r.id === select.value)!;
   position = 0;
