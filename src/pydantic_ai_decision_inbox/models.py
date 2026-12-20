@@ -21,7 +21,7 @@ class Binding(Frozen):
     request_id: str = Field(min_length=1, max_length=100)
     conversation_id: str = Field(min_length=1, max_length=100)
     tool_call_id: str = Field(min_length=1, max_length=100)
-    tool_name: Literal["credit_account"] = "credit_account"
+    tool_name: Literal["credit_account", "grant_credit"] = "credit_account"
     requester: str = Field(min_length=1, max_length=100)
     target: str = Field(min_length=1, max_length=100)
     args: CreditArgs
@@ -124,16 +124,22 @@ class Policy:
     reviewers: frozenset[str] = frozenset({"alice", "bob"})
     requesters: frozenset[str] = frozenset({"requester"})
     targets: frozenset[str] = frozenset({"demo-account"})
+    review_tools: frozenset[str] = frozenset({"credit_account"})
+
+    def refusal_key(self, binding: Binding) -> tuple[str, str]:
+        """Override only for identities the application knows are equivalent."""
+        return binding.tool_name, binding.target
 
     def authorize(self, principal: str, binding: Binding) -> None:
         # The caller must obtain principal from its authenticated transport.
         # This allowlist is application policy, not an authentication service.
         if (
             principal not in self.reviewers
+            or binding.tool_name not in self.review_tools
             or binding.requester not in self.requesters
             or binding.target not in self.targets
         ):
-            raise NotAuthorized("Principal, requester or target is not allowed")
+            raise NotAuthorized("Principal, requester, tool or target is not allowed")
 
     def check_call(self, binding: Binding, now: int) -> None:
         if binding.policy_version != self.version:

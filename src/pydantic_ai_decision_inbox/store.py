@@ -14,6 +14,7 @@ from .models import (
     Busy,
     Conflict,
     CreditArgs,
+    NotAuthorized,
     Policy,
     PriorRefusal,
     Receipt,
@@ -135,15 +136,20 @@ class Inbox:
                 "AND (d.seq IS NULL OR d.seq < opened.seq) ORDER BY d.seq DESC,r.id",
                 (request_id, current.conversation_id),
             )
+            key = policy.refusal_key(current)
             result = []
             for row in rows:
                 prior = Binding.model_validate_json(row["binding"])
                 if (
-                    prior.requester == current.requester
-                    and prior.tool_name == current.tool_name
-                    and prior.target == current.target
-                    and prior.policy_version == current.policy_version
+                    prior.requester != current.requester
+                    or prior.policy_version != current.policy_version
                 ):
+                    continue
+                try:
+                    policy.authorize(principal, prior)
+                except NotAuthorized:
+                    continue
+                if policy.refusal_key(prior) == key:
                     result.append(
                         PriorRefusal(
                             binding=prior,
@@ -207,6 +213,8 @@ class Inbox:
         with self.transaction() as db:
             request = self._read(db, request_id)
             policy.authorize(principal, request.binding)
+            if approve and request.binding.tool_name != "credit_account":
+                raise NotAuthorized("The lab can only execute credit_account")
             if request.binding.digest() != expected_digest:
                 raise BindingMismatch("The reviewed envelope has changed")
             prior = db.execute(

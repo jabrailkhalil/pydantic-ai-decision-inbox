@@ -86,11 +86,12 @@ I keep the note in SQLite, out of the model's `ToolDenied` message and the publi
 scenario reports.
 
 For a pending request, `inbox.prior_refusals(request_id, principal="bob", policy=policy)`
-checks Bob's access and returns earlier bindings, reviewers and notes. I match
-the conversation, requester, tool, target and policy version. Only refusals
-recorded before the new proposal appear. I stop all old writers before upgrading
-the database. Mixing versions can give the wrong order. Old refusals have no
-note and requests that were already open have no recorded start point.
+checks Bob's access to both requests and returns earlier bindings, reviewers and
+notes. By default I match the conversation, requester, tool, target and policy
+version. I only show refusals recorded before the new proposal. I stop all old
+writers before upgrading the database. Mixing versions can give the wrong order.
+Old refusals have no note and requests that were already open have no recorded
+start point.
 
 I recorded a fictional example for the viewer. Open `#revised-credit` in the
 local lab to compare the argument hashes and follow the link to the refusal.
@@ -102,6 +103,21 @@ python scripts/review_revision.py
 ```
 
 ![I compare the declined call with the revised credit before approving it](docs/revised-credit.png)
+
+### When the tool name changes
+
+In [this test](tests/python/test_refusal_context.py), Alice declines
+`credit_account("demo-account", 5)`. Bob then sees a request for
+`grant_credit("acct-42", 3)`. The application knows these names refer to
+the same account. I override `Policy.refusal_key` to make that one link.
+Bob sees Alice's reason only if he can review both calls.
+
+I keep the original name, target and arguments on the pending request.
+The alias is a review fixture. The lab can still approve only `credit_account`.
+
+```sh
+python -m pytest -q tests/python/test_refusal_context.py -k credit_alias
+```
 
 ### Manual outcome resolution
 
